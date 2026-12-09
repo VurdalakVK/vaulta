@@ -8,6 +8,11 @@ import {
   categoryTotals,
   netWorthSeries,
 } from '@/lib/analytics';
+import {
+  averageMonthlyExpense,
+  averageMonthlySavings,
+  resolveGoalMetrics,
+} from '@/lib/goals';
 import { addMonths, formatPercent, monthKeyOf, monthLabelWithYear } from '@/lib/format';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { MonthPicker } from '@/components/ui/MonthPicker';
@@ -24,7 +29,7 @@ import { useQuickAdd } from '@/components/layout/AppShell';
 import { cn } from '@/lib/utils';
 
 export function DashboardPage() {
-  const { state, netWorth } = useStore();
+  const { state, balances, netWorth } = useStore();
   const { format } = useMoney();
   const { openTransactionDialog } = useQuickAdd();
   const navigate = useNavigate();
@@ -91,7 +96,25 @@ export function DashboardPage() {
     return 'Buenas noches';
   })();
 
-  const goals = state.goals.slice(0, 3);
+  const avgExpense = useMemo(() => averageMonthlyExpense(state), [state]);
+  const avgSavings = useMemo(() => averageMonthlySavings(state), [state]);
+  const goals = useMemo(() => {
+    const resolved = state.goals.map((goal) => ({
+      goal,
+      metrics: resolveGoalMetrics(goal, {
+        balances,
+        avgMonthlyExpense: avgExpense,
+        avgMonthlySavings: avgSavings,
+      }),
+    }));
+    return resolved
+      .sort((a, b) => {
+        if (!!a.goal.pinned !== !!b.goal.pinned) return a.goal.pinned ? -1 : 1;
+        if (a.metrics.done !== b.metrics.done) return a.metrics.done ? 1 : -1;
+        return b.metrics.progress - a.metrics.progress;
+      })
+      .slice(0, 3);
+  }, [state.goals, balances, avgExpense, avgSavings]);
 
   return (
     <div className="space-y-5 sm:space-y-6">
@@ -439,29 +462,32 @@ export function DashboardPage() {
             />
           ) : (
             <ul className="space-y-3 px-4 pb-4">
-              {goals.map((goal) => {
-                const progress = (goal.saved / goal.target) * 100;
-                return (
-                  <li key={goal.id}>
-                    <div className="mb-1.5 flex items-baseline justify-between gap-2">
-                      <span className="truncate text-[12.5px] font-medium text-fg">{goal.name}</span>
-                      <span className="shrink-0 text-[11px] text-fg-subtle tabular">
-                        {Math.round(progress)}%
-                      </span>
-                    </div>
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-active">
-                      <div
-                        className="h-full rounded-full transition-[width] duration-500"
-                        style={{ width: `${Math.min(100, progress)}%`, backgroundColor: goal.color }}
+              {goals.map(({ goal, metrics }) => (
+                <li key={goal.id}>
+                  <div className="mb-1.5 flex items-baseline justify-between gap-2">
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <Icon
+                        name={goal.icon ?? 'PiggyBank'}
+                        className="size-3.5 shrink-0 text-fg-subtle"
                       />
-                    </div>
-                    <p className="mt-1 text-[10.5px] text-fg-subtle tabular">
-                      <Money value={goal.saved} /> de <Money value={goal.target} />
-                      {goal.deadline ? ` · ${monthLabelWithYear(goal.deadline.slice(0, 7))}` : ''}
-                    </p>
-                  </li>
-                );
-              })}
+                      <span className="truncate text-[12.5px] font-medium text-fg">{goal.name}</span>
+                    </span>
+                    <span className="shrink-0 text-[11px] text-fg-subtle tabular">
+                      {Math.round(metrics.progress)}%
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-active">
+                    <div
+                      className="h-full rounded-full transition-[width] duration-500"
+                      style={{ width: `${Math.min(100, metrics.progress)}%`, backgroundColor: goal.color }}
+                    />
+                  </div>
+                  <p className="mt-1 text-[10.5px] text-fg-subtle tabular">
+                    <Money value={metrics.effectiveSaved} /> de <Money value={metrics.effectiveTarget} />
+                    {goal.deadline ? ` · ${monthLabelWithYear(goal.deadline.slice(0, 7))}` : ''}
+                  </p>
+                </li>
+              ))}
             </ul>
           )}
         </Panel>

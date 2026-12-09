@@ -71,6 +71,34 @@ function migrateState(state: AppState): AppState {
   };
 }
 
+export interface ContributeGoalOptions {
+  note?: string;
+  date?: string;
+  transfer?: {
+    fromAccountId: string;
+    toAccountId: string;
+  };
+}
+
+function applyGoalContribution(
+  goals: SavingsGoal[],
+  goalId: string,
+  amount: number,
+  date: string,
+  note: string | undefined,
+  skipSavedUpdate: boolean,
+): SavingsGoal[] {
+  const entry = { id: uid('gc'), date, amount, note: note?.trim() || undefined };
+  return goals.map((goal) => {
+    if (goal.id !== goalId) return goal;
+    return {
+      ...goal,
+      saved: skipSavedUpdate ? goal.saved : Math.max(0, goal.saved + amount),
+      contributions: [entry, ...(goal.contributions ?? [])],
+    };
+  });
+}
+
 function ruleMatches(rule: Rule, tx: Transaction) {
   if (!rule.enabled) return false;
   const haystack = (rule.field === 'merchant' ? tx.merchant : tx.description).toLowerCase();
@@ -117,7 +145,7 @@ export interface StoreValue {
   addGoal: (input: Omit<SavingsGoal, 'id'>) => void;
   updateGoal: (id: string, patch: Partial<SavingsGoal>) => void;
   deleteGoal: (id: string) => void;
-  contributeGoal: (id: string, amount: number) => void;
+  contributeGoal: (id: string, amount: number, opts?: ContributeGoalOptions) => void;
   addRule: (input: Omit<Rule, 'id' | 'appliedCount'>) => void;
   updateRule: (id: string, patch: Partial<Rule>) => void;
   deleteRule: (id: string) => void;
@@ -316,6 +344,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       transactions: prev.transactions.filter(
         (tx) => tx.accountId !== id && tx.transferAccountId !== id,
       ),
+      goals: prev.goals.map((goal) =>
+        goal.linkedAccountId === id ? { ...goal, linkedAccountId: null } : goal,
+      ),
     }));
   }, []);
 
@@ -358,17 +389,58 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const deleteGoal = useCallback((id: string) => {
-    setState((prev) => ({ ...prev, goals: prev.goals.filter((goal) => goal.id !== id) }));
-  }, []);
-
-  const contributeGoal = useCallback((id: string, amount: number) => {
     setState((prev) => ({
       ...prev,
-      goals: prev.goals.map((goal) =>
-        goal.id === id ? { ...goal, saved: Math.max(0, goal.saved + amount) } : goal,
+      goals: prev.goals.filter((goal) => goal.id !== id),
+      recurring: prev.recurring.map((item) =>
+        item.goalId === id ? { ...item, goalId: null } : item,
       ),
     }));
   }, []);
+
+  const contributeGoal = useCallback(
+    (id: string, amount: number, opts?: ContributeGoalOptions) => {
+      setState((prev) => {
+        const goal = prev.goals.find((g) => g.id === id);
+        if (!goal) return prev;
+        const date = opts?.date ?? toISO(new Date());
+        const transfer = opts?.transfer;
+        const skipSaved =
+          !!goal.linkedAccountId &&
+          !!transfer &&
+          (goal.linkedAccountId === transfer.toAccountId ||
+            goal.linkedAccountId === transfer.fromAccountId);
+
+        let nextTransactions = prev.transactions;
+        if (transfer && transfer.fromAccountId !== transfer.toAccountId && amount !== 0) {
+          const isDeposit = amount > 0;
+          const tx: Transaction = {
+            id: uid('tx'),
+            accountId: isDeposit ? transfer.fromAccountId : transfer.toAccountId,
+            transferAccountId: isDeposit ? transfer.toAccountId : transfer.fromAccountId,
+            date,
+            description: `${isDeposit ? 'Aportación' : 'Retiro'} · ${goal.name}`,
+            merchant: goal.name,
+            amount: Math.abs(amount),
+            type: 'transfer',
+            categoryId: null,
+            notes: opts?.note?.trim() || undefined,
+            excluded: false,
+            source: 'manual',
+            createdAt: new Date().toISOString(),
+          };
+          nextTransactions = [tx, ...prev.transactions];
+        }
+
+        return {
+          ...prev,
+          transactions: nextTransactions,
+          goals: applyGoalContribution(prev.goals, id, amount, date, opts?.note, skipSaved),
+        };
+      });
+    },
+    [],
+  );
 
   const addRule = useCallback((input: Omit<Rule, 'id' | 'appliedCount'>) => {
     setState((prev) => ({
@@ -456,9 +528,26 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         source: 'manual',
         createdAt: new Date().toISOString(),
       };
+      let nextGoals = prev.goals;
+      if (target.goalId) {
+        const linkedGoal = prev.goals.find((g) => g.id === target.goalId);
+        const skipSaved =
+          !!linkedGoal?.linkedAccountId &&
+          (linkedGoal.linkedAccountId === target.transferAccountId ||
+            linkedGoal.linkedAccountId === target.accountId);
+        nextGoals = applyGoalContribution(
+          prev.goals,
+          target.goalId,
+          Math.abs(target.amount),
+          postDate,
+          `Recurrente: ${target.name}`,
+          skipSaved,
+        );
+      }
       return {
         ...prev,
         transactions: [tx, ...prev.transactions],
+        goals: nextGoals,
         recurring: prev.recurring.map((item) =>
           item.id === id
             ? {
@@ -514,9 +603,27 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         };
       });
       if (created.length === 0) return prev;
+      let nextGoals = prev.goals;
+      for (const item of prev.recurring) {
+        if (!item.active || item.nextDate > today || !item.goalId) continue;
+        const linkedGoal = nextGoals.find((g) => g.id === item.goalId);
+        const skipSaved =
+          !!linkedGoal?.linkedAccountId &&
+          (linkedGoal.linkedAccountId === item.transferAccountId ||
+            linkedGoal.linkedAccountId === item.accountId);
+        nextGoals = applyGoalContribution(
+          nextGoals,
+          item.goalId,
+          Math.abs(item.amount),
+          item.nextDate,
+          `Recurrente: ${item.name}`,
+          skipSaved,
+        );
+      }
       return {
         ...prev,
         transactions: [...created, ...prev.transactions],
+        goals: nextGoals,
         recurring: nextRecurring,
       };
     });

@@ -56,6 +56,8 @@ export interface RecurringItem {
   /** Próxima fecha programada (yyyy-mm-dd). */
   nextDate: string;
   lastPostedDate?: string;
+  /** Si existe, al registrar la recurrente suma al objetivo indicado. */
+  goalId?: string | null;
   active: boolean;
   notes?: string;
 }
@@ -110,6 +112,14 @@ export interface Transaction {
   financing?: Financing | null;
 }
 
+export interface GoalContribution {
+  id: string;
+  /** yyyy-mm-dd */
+  date: string;
+  amount: number;
+  note?: string;
+}
+
 export interface SavingsGoal {
   id: string;
   name: string;
@@ -117,6 +127,15 @@ export interface SavingsGoal {
   saved: number;
   deadline?: string;
   color: string;
+  icon?: string;
+  /** Si existe, el ahorro sigue el saldo real de esa cuenta. */
+  linkedAccountId?: string | null;
+  /** Si existe, el objetivo se calcula como N meses de gasto mensual medio. */
+  emergencyMonths?: number | null;
+  /** Destacado en el resumen del inicio y al principio de la lista. */
+  pinned?: boolean;
+  /** Historial de aportaciones/retiros. */
+  contributions?: GoalContribution[];
 }
 
 export interface Rule {

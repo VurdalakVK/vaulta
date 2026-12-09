@@ -199,6 +199,9 @@ export function RecurringPage() {
               const category = item.categoryId ? categories.get(item.categoryId) : null;
               const account = accounts.get(item.accountId);
               const target = item.transferAccountId ? accounts.get(item.transferAccountId) : null;
+              const linkedGoal = item.goalId
+                ? state.goals.find((goal) => goal.id === item.goalId) ?? null
+                : null;
               const color = item.type === 'transfer' ? '#8b8f9a' : category?.color ?? '#8272ff';
               const delta = daysUntil(item.nextDate, today);
               const isDue = item.active && delta <= 0;
@@ -231,6 +234,9 @@ export function RecurringPage() {
                       <div className="flex flex-wrap items-center gap-1.5">
                         <p className="truncate text-[13.5px] font-medium text-fg">{item.name}</p>
                         <Badge tone="neutral">{frequencyLabel(item.frequency)}</Badge>
+                        {linkedGoal ? (
+                          <Badge tone="accent">Meta: {linkedGoal.name}</Badge>
+                        ) : null}
                         {!item.active ? (
                           <Badge tone="warning">Pausado</Badge>
                         ) : delta < 0 ? (
@@ -433,6 +439,7 @@ function RecurringDialog({
   const [categoryId, setCategoryId] = useState('');
   const [frequency, setFrequency] = useState<RecurringFrequency>('monthly');
   const [nextDate, setNextDate] = useState(toISO(new Date()));
+  const [goalId, setGoalId] = useState('');
   const [notes, setNotes] = useState('');
   const [active, setActive] = useState(true);
   const [error, setError] = useState('');
@@ -449,6 +456,7 @@ function RecurringDialog({
       setCategoryId(item.categoryId ?? '');
       setFrequency(item.frequency);
       setNextDate(item.nextDate);
+      setGoalId(item.goalId ?? '');
       setNotes(item.notes ?? '');
       setActive(item.active);
     } else {
@@ -461,6 +469,7 @@ function RecurringDialog({
       setCategoryId('');
       setFrequency('monthly');
       setNextDate(toISO(new Date()));
+      setGoalId('');
       setNotes('');
       setActive(true);
     }
@@ -502,6 +511,7 @@ function RecurringDialog({
       frequency,
       nextDate,
       lastPostedDate: item?.lastPostedDate,
+      goalId: type !== 'expense' && goalId ? goalId : null,
       active,
       notes: notes.trim() || undefined,
     });
@@ -642,6 +652,27 @@ function RecurringDialog({
               </Select>
             </Field>
           )}
+          {type !== 'expense' && state.goals.length > 0 ? (
+            <Field
+              label="Sumar automáticamente a objetivo"
+              htmlFor="rec-goal"
+              className="sm:col-span-2"
+              hint="Al registrar esta recurrente se añadirá al historial del objetivo."
+            >
+              <Select
+                id="rec-goal"
+                value={goalId}
+                onChange={(event) => setGoalId(event.target.value)}
+              >
+                <option value="">Sin objetivo vinculado</option>
+                {state.goals.map((goal) => (
+                  <option key={goal.id} value={goal.id}>
+                    {goal.name}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          ) : null}
           <Field label="Notas" htmlFor="rec-notes" className="sm:col-span-2" hint="Opcional">
             <Textarea
               id="rec-notes"

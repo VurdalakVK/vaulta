@@ -1,4 +1,4 @@
-import type { Account, AppState, Category, InterestRule, RecurringItem, Rule, Transaction } from './types';
+import type { Account, AppState, Category, InterestRule, RecurringItem, Rule, SavingsGoal, Transaction } from './types';
 import { interestTotalFor } from './interest';
 import { buildStatements } from './statement';
 
@@ -533,11 +533,67 @@ export function buildSeedState(): AppState {
       interest: def.id === 'acc_ahorro' ? interestRule : undefined,
     }));
 
-  const goals = [
-    { id: 'goal_colchon', name: 'Colchón de seguridad', target: 12000, saved: 9400, color: '#34d399' },
-    { id: 'goal_viaje', name: 'Viaje a Japón', target: 4500, saved: 2150, deadline: nextYearMonth(4), color: '#f472b6' },
-    { id: 'goal_coche', name: 'Coche nuevo', target: 18000, saved: 5200, deadline: nextYearMonth(14), color: '#38bdf8' },
-    { id: 'goal_portatil', name: 'Portátil nuevo', target: 2200, saved: 1750, color: '#a78bfa' },
+  const recentDay = (monthsAgo: number, dayNum: number) => {
+    const dt = new Date(today.getFullYear(), today.getMonth() - monthsAgo, Math.min(dayNum, 28));
+    return toISO(dt);
+  };
+
+  const goals: SavingsGoal[] = [
+    {
+      id: 'goal_colchon',
+      name: 'Colchón de seguridad',
+      target: 20000,
+      saved: 18400,
+      color: '#34d399',
+      icon: 'ShieldCheck',
+      linkedAccountId: 'acc_ahorro',
+      emergencyMonths: 6,
+      pinned: true,
+      contributions: [
+        { id: 'gc_1', date: recentDay(0, 2), amount: 350, note: 'Ahorro automático' },
+        { id: 'gc_2', date: recentDay(1, 26), amount: 350, note: 'Ahorro automático' },
+      ],
+    },
+    {
+      id: 'goal_viaje',
+      name: 'Viaje a Japón',
+      target: 4500,
+      saved: 2150,
+      deadline: nextYearMonth(4),
+      color: '#f472b6',
+      icon: 'Plane',
+      pinned: true,
+      contributions: [
+        { id: 'gc_3', date: recentDay(0, 5), amount: 250, note: 'Reserva vuelos' },
+        { id: 'gc_4', date: recentDay(1, 12), amount: 400, note: 'Aportación extra' },
+        { id: 'gc_5', date: recentDay(2, 10), amount: 300 },
+      ],
+    },
+    {
+      id: 'goal_coche',
+      name: 'Coche nuevo',
+      target: 18000,
+      saved: 5200,
+      deadline: nextYearMonth(14),
+      color: '#38bdf8',
+      icon: 'Car',
+      contributions: [
+        { id: 'gc_6', date: recentDay(1, 15), amount: 500 },
+        { id: 'gc_7', date: recentDay(2, 15), amount: 500 },
+      ],
+    },
+    {
+      id: 'goal_portatil',
+      name: 'Portátil nuevo',
+      target: 2200,
+      saved: 1750,
+      color: '#a78bfa',
+      icon: 'Laptop',
+      pinned: true,
+      contributions: [
+        { id: 'gc_8', date: recentDay(0, 3), amount: 200, note: 'Ya casi está' },
+      ],
+    },
   ];
 
   const rules: Rule[] = [
@@ -664,6 +720,7 @@ export function buildSeedState(): AppState {
       categoryId: null,
       frequency: 'monthly',
       nextDate: recurringDate(26),
+      goalId: 'goal_colchon',
       active: true,
     },
     ...SUBSCRIPTIONS.map((sub, idx) => ({
