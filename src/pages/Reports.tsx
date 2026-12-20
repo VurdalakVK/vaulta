@@ -7,25 +7,37 @@ import {
   dailySpendSeries,
   merchantTotals,
   monthTransactions,
+  tagTotals,
   weekdaySpend,
 } from '@/lib/analytics';
-import { addMonths, daysInMonth, monthKeyOf, monthLabel } from '@/lib/format';
+import { buildLiquidityProjection } from '@/lib/liquidity';
+import { addMonths, daysInMonth, formatDate, monthKeyOf, monthLabel } from '@/lib/format';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { MonthPicker } from '@/components/ui/MonthPicker';
 import { Panel, PanelHeader, EmptyState } from '@/components/ui/Panel';
 import { Icon } from '@/components/ui/Icon';
 import { Money, useMoney } from '@/components/ui/Money';
 import { Button } from '@/components/ui/Button';
-import { CashflowChart, DailyBars, WeekdayBars } from '@/components/charts/Charts';
+import { Segmented } from '@/components/ui/Field';
+import { CashflowChart, DailyBars, LiquidityChart, WeekdayBars } from '@/components/charts/Charts';
 import { downloadFile, toCSV } from '@/lib/download';
 import { useToast } from '@/components/ui/Toast';
 import { cn } from '@/lib/utils';
 
 export function ReportsPage() {
-  const { state } = useStore();
+  const { state, updateSettings } = useStore();
   const { format } = useMoney();
   const { notify } = useToast();
   const [month, setMonth] = useState(() => monthKeyOf(new Date()));
+  const [liqDays, setLiqDays] = useState<'30' | '60' | '90'>('30');
+  const [includeSavings, setIncludeSavings] = useState(false);
+
+  const msiMode = state.settings.msiBudgetMode ?? 'purchase';
+  const liquidity = useMemo(
+    () => buildLiquidityProjection(state, { days: Number(liqDays), includeSavings }),
+    [state, liqDays, includeSavings],
+  );
+  const tags = useMemo(() => tagTotals(state, month), [state, month]);
 
   const flow = useMemo(() => cashflowFor(state, month), [state, month]);
   const previous = useMemo(() => cashflowFor(state, addMonths(month, -1)), [state, month]);
@@ -80,6 +92,14 @@ export function ReportsPage() {
         description="Qué cambia de un mes a otro, dónde se concentra el gasto y a qué ritmo ahorras."
         actions={
           <>
+            <Segmented
+              value={msiMode}
+              onChange={(next) => updateSettings({ msiBudgetMode: next })}
+              options={[
+                { value: 'purchase', label: 'MSI compra' },
+                { value: 'installments', label: 'MSI por cuota' },
+              ]}
+            />
             <MonthPicker value={month} onChange={setMonth} />
             <Button variant="secondary" size="md" onClick={exportReport} disabled={totals.length === 0}>
               <Icon name="Download" className="size-3.5" />
@@ -283,6 +303,123 @@ export function ReportsPage() {
           <DailyBars data={daily} height={168} />
         </div>
       </Panel>
+
+      <div className="grid gap-4 xl:grid-cols-3">
+        <Panel className="overflow-hidden xl:col-span-2">
+          <PanelHeader
+            title={`Proyección de liquidez (${liqDays} días)`}
+            subtitle="Saldo líquido proyectado cruzando recurrentes y próximos pagos de tarjetas"
+            action={
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIncludeSavings((prev) => !prev)}
+                  className={cn(
+                    'rounded-lg border px-2.5 py-1 text-[11.5px] font-medium transition-colors',
+                    includeSavings
+                      ? 'border-accent bg-accent-soft text-accent'
+                      : 'border-line bg-surface-2 text-fg-muted hover:text-fg',
+                  )}
+                >
+                  {includeSavings ? 'Incluyendo ahorro' : 'Solo corriente y efectivo'}
+                </button>
+                <Segmented
+                  value={liqDays}
+                  onChange={setLiqDays}
+                  options={[
+                    { value: '30', label: '30d' },
+                    { value: '60', label: '60d' },
+                    { value: '90', label: '90d' },
+                  ]}
+                />
+              </div>
+            }
+          />
+          <div className="px-2 pb-2">
+            <LiquidityChart data={liquidity.points} height={212} />
+          </div>
+          <div className="grid grid-cols-2 divide-x divide-line border-t border-line sm:grid-cols-4">
+            <Stat label="Saldo actual" value={format(liquidity.startingBalance)} tone="neutral" />
+            <Stat
+              label={`Al día ${liqDays}`}
+              value={format(liquidity.endingBalance)}
+              tone={liquidity.endingBalance >= liquidity.startingBalance ? 'positive' : 'negative'}
+            />
+            <Stat
+              label={`Mínimo (${formatDate(liquidity.minDate, 'short')})`}
+              value={format(liquidity.minBalance)}
+              tone={liquidity.minBalance < 0 ? 'negative' : 'neutral'}
+            />
+            <Stat
+              label="Flujo neto"
+              value={format(liquidity.totalInflows - liquidity.totalOutflows)}
+              tone={liquidity.totalInflows >= liquidity.totalOutflows ? 'positive' : 'negative'}
+            />
+          </div>
+        </Panel>
+
+        <Panel className="flex flex-col overflow-hidden">
+          <PanelHeader
+            title="Próximos cargos y abonos"
+            subtitle={`${liquidity.events.length} movimientos previstos`}
+          />
+          {liquidity.events.length === 0 ? (
+            <EmptyState
+              icon={<Icon name="Calendar" className="size-5" />}
+              title="Sin movimientos previstos"
+              description="Configura recurrentes o ciclos de tarjeta para proyectar tu liquidez."
+            />
+          ) : (
+            <ul className="max-h-[290px] divide-y divide-line/60 overflow-y-auto px-4 pb-3">
+              {liquidity.events.slice(0, 14).map((ev) => (
+                <li key={ev.id} className="flex items-center justify-between gap-3 py-2 text-[12px]">
+                  <div className="min-w-0">
+                    <p className="truncate font-medium text-fg">{ev.label}</p>
+                    <p className="truncate text-[10.5px] text-fg-subtle">
+                      {formatDate(ev.date, 'short')} · {ev.accountName}
+                    </p>
+                  </div>
+                  <span
+                    className={cn(
+                      'shrink-0 font-medium tabular',
+                      ev.delta >= 0 ? 'text-positive' : 'text-fg',
+                    )}
+                  >
+                    <Money value={ev.delta} sign decimals />
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Panel>
+      </div>
+
+      {tags.length > 0 ? (
+        <Panel className="overflow-hidden">
+          <PanelHeader
+            title="Gasto por etiquetas"
+            subtitle={`Etiquetas usadas en ${monthLabel(month, 'long')}`}
+          />
+          <div className="grid gap-2 px-5 pb-4 sm:grid-cols-2 lg:grid-cols-4">
+            {tags.map((item) => (
+              <div
+                key={item.tag}
+                className="flex items-center justify-between gap-2 rounded-xl border border-line bg-surface-2/60 px-3 py-2.5"
+              >
+                <div className="min-w-0">
+                  <p className="truncate text-[12.5px] font-medium text-accent">#{item.tag}</p>
+                  <p className="text-[10.5px] text-fg-subtle">
+                    {item.count} {item.count === 1 ? 'movimiento' : 'movimientos'}
+                  </p>
+                </div>
+                <span className="shrink-0 text-[13px] font-semibold text-fg tabular">
+                  <Money value={item.total} decimals />
+                </span>
+              </div>
+            ))}
+          </div>
+        </Panel>
+      ) : null}
     </div>
   );
 }

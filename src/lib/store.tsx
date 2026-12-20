@@ -117,6 +117,8 @@ export interface TransactionInput {
   amount: number;
   type: Transaction['type'];
   categoryId: string | null;
+  splits?: Transaction['splits'];
+  tags?: string[];
   notes?: string;
   transferAccountId?: string;
   excluded?: boolean;
@@ -224,6 +226,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         amount: Math.abs(input.amount),
         type: input.type,
         categoryId: input.categoryId,
+        splits: input.splits,
+        tags: input.tags,
         notes: input.notes,
         transferAccountId: input.transferAccountId,
         excluded: input.excluded ?? false,
@@ -258,6 +262,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           amount: Math.abs(input.amount),
           type: input.type,
           categoryId: input.categoryId,
+          splits: input.splits,
+          tags: input.tags,
           notes: input.notes,
           transferAccountId: input.transferAccountId,
           excluded: input.excluded ?? false,
@@ -370,9 +376,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setState((prev) => ({
       ...prev,
       categories: prev.categories.filter((category) => category.id !== id),
-      transactions: prev.transactions.map((tx) =>
-        tx.categoryId === id ? { ...tx, categoryId: null } : tx,
-      ),
+      transactions: prev.transactions.map((tx) => {
+        const nextCategoryId = tx.categoryId === id ? null : tx.categoryId;
+        const nextSplits = tx.splits?.map((s) =>
+          s.categoryId === id ? { ...s, categoryId: null } : s,
+        );
+        return { ...tx, categoryId: nextCategoryId, splits: nextSplits };
+      }),
       rules: prev.rules.filter((rule) => rule.categoryId !== id),
     }));
   }, []);

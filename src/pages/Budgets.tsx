@@ -7,7 +7,7 @@ import { PageHeader } from '@/components/layout/PageHeader';
 import { MonthPicker } from '@/components/ui/MonthPicker';
 import { Panel, PanelHeader, EmptyState, SectionTitle } from '@/components/ui/Panel';
 import { Button } from '@/components/ui/Button';
-import { Field, Input, Select } from '@/components/ui/Field';
+import { Field, Input, Segmented, Select } from '@/components/ui/Field';
 import { Modal } from '@/components/ui/Modal';
 import { Icon } from '@/components/ui/Icon';
 import { Money, useMoney } from '@/components/ui/Money';
@@ -17,9 +17,10 @@ import { useToast } from '@/components/ui/Toast';
 import { cn } from '@/lib/utils';
 
 export function BudgetsPage() {
-  const { state, updateCategory } = useStore();
+  const { state, updateCategory, updateSettings } = useStore();
   const { notify } = useToast();
   const { format } = useMoney();
+  const msiMode = state.settings.msiBudgetMode ?? 'purchase';
   const [month, setMonth] = useState(() => monthKeyOf(new Date()));
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<Category | null>(null);
@@ -98,6 +99,14 @@ export function BudgetsPage() {
         description="Límites mensuales por categoría. Compara lo gastado con el ritmo del mes."
         actions={
           <>
+            <Segmented
+              value={msiMode}
+              onChange={(next) => updateSettings({ msiBudgetMode: next })}
+              options={[
+                { value: 'purchase', label: 'MSI compra' },
+                { value: 'installments', label: 'MSI por cuota' },
+              ]}
+            />
             <MonthPicker value={month} onChange={setMonth} />
             <Button variant="primary" size="md" onClick={openNew} disabled={expenseCategories.length === 0 && !editing}>
               <Icon name="Plus" className="size-3.5" strokeWidth={2.5} />

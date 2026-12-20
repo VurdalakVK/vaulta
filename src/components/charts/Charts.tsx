@@ -10,6 +10,7 @@ import {
   LineChart,
   Pie,
   PieChart,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -17,7 +18,8 @@ import {
 } from 'recharts';
 import type { CashflowPoint, NetWorthPoint } from '@/lib/analytics';
 import type { MsiProjectionMonth } from '@/lib/msi';
-import { formatAxisNumber, formatMoney, formatPercent, monthLabelWithYear } from '@/lib/format';
+import type { LiquidityPoint } from '@/lib/liquidity';
+import { formatAxisNumber, formatDate, formatMoney, formatPercent, monthLabelWithYear } from '@/lib/format';
 import { useStore } from '@/lib/store';
 import { cn } from '@/lib/utils';
 
@@ -660,6 +662,101 @@ export function MsiProjectionChart({
             isAnimationActive={false}
           />
         </BarChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}
+
+export function LiquidityChart({
+  data,
+  height = 210,
+}: {
+  data: LiquidityPoint[];
+  height?: number;
+}) {
+  const format = useCurrencyFormat();
+  const axis = useAxisFormat();
+  const gradientId = useId();
+  const hasNegative = data.some((p) => p.balance < 0);
+
+  return (
+    <div style={{ height }} className="w-full px-1">
+      <ResponsiveContainer width="100%" height="100%">
+        <AreaChart data={data} margin={{ top: 8, right: 12, bottom: 0, left: 4 }}>
+          <defs>
+            <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="var(--positive)" stopOpacity={0.26} />
+              <stop offset="100%" stopColor="var(--positive)" stopOpacity={0} />
+            </linearGradient>
+          </defs>
+          <CartesianGrid strokeDasharray="3 4" stroke="var(--chart-grid)" vertical={false} />
+          <XAxis
+            dataKey="date"
+            tickLine={false}
+            axisLine={false}
+            tick={axisStyle}
+            minTickGap={34}
+            tickFormatter={(value: string) => formatDate(value, 'short')}
+            interval="preserveStartEnd"
+          />
+          <YAxis
+            tickLine={false}
+            axisLine={false}
+            tick={axisStyle}
+            width={48}
+            tickFormatter={(value: number) => axis(value)}
+          />
+          {hasNegative ? (
+            <ReferenceLine y={0} stroke="var(--negative)" strokeDasharray="3 3" strokeOpacity={0.65} />
+          ) : null}
+          <Tooltip
+            cursor={{ stroke: 'var(--line-strong)', strokeWidth: 1 }}
+            content={({ active, payload }) => {
+              if (!active || !payload?.length) return null;
+              const point = payload[0].payload as LiquidityPoint;
+              return (
+                <TooltipShell>
+                  <p className="mb-1 text-[11px] font-medium text-fg-subtle">
+                    {formatDate(point.date, 'long')}
+                  </p>
+                  <TooltipRow
+                    label="Saldo proyectado"
+                    value={format(point.balance, false)}
+                    color={point.balance < 0 ? 'var(--negative)' : 'var(--positive)'}
+                  />
+                  {point.events.length > 0 ? (
+                    <div className="mt-1 border-t border-line/70 pt-1">
+                      {point.events.slice(0, 4).map((ev) => (
+                        <TooltipRow
+                          key={ev.id}
+                          label={ev.label}
+                          value={format(ev.delta, false)}
+                          color={ev.delta >= 0 ? 'var(--positive)' : 'var(--negative)'}
+                          muted
+                        />
+                      ))}
+                      {point.events.length > 4 ? (
+                        <p className="pt-0.5 text-[10.5px] text-fg-subtle">
+                          +{point.events.length - 4} más
+                        </p>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </TooltipShell>
+              );
+            }}
+          />
+          <Area
+            type="monotone"
+            dataKey="balance"
+            stroke="var(--positive)"
+            strokeWidth={2}
+            isAnimationActive={false}
+            fill={`url(#${gradientId})`}
+            activeDot={{ r: 3.5, fill: 'var(--positive)', stroke: 'var(--surface)', strokeWidth: 2 }}
+            dot={false}
+          />
+        </AreaChart>
       </ResponsiveContainer>
     </div>
   );

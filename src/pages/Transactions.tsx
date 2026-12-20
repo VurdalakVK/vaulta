@@ -32,6 +32,7 @@ export function TransactionsPage() {
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [typeFilter, setTypeFilter] = useState('all');
   const [monthFilter, setMonthFilter] = useState('all');
+  const [tagFilter, setTagFilter] = useState('all');
   const [sort, setSort] = useState<SortKey>('date-desc');
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -52,7 +53,15 @@ export function TransactionsPage() {
 
   useEffect(() => {
     setPage(1);
-  }, [query, accountFilter, categoryFilter, typeFilter, monthFilter, sort]);
+  }, [query, accountFilter, categoryFilter, typeFilter, monthFilter, tagFilter, sort]);
+
+  const allTags = useMemo(() => {
+    const set = new Set<string>();
+    for (const tx of state.transactions) {
+      for (const tag of tx.tags ?? []) set.add(tag);
+    }
+    return [...set].sort();
+  }, [state.transactions]);
 
   const months = useMemo(() => {
     const keys = new Set(state.transactions.map((tx) => monthKey(tx.date)));
@@ -69,12 +78,14 @@ export function TransactionsPage() {
       if (accountFilter !== 'all' && tx.accountId !== accountFilter) return false;
       if (typeFilter !== 'all' && tx.type !== typeFilter) return false;
       if (monthFilter !== 'all' && monthKey(tx.date) !== monthFilter) return false;
+      if (tagFilter !== 'all' && !(tx.tags ?? []).includes(tagFilter)) return false;
       if (categoryFilter === 'none' && tx.categoryId) return false;
-      if (categoryFilter !== 'all' && categoryFilter !== 'none' && tx.categoryId !== categoryFilter) {
-        return false;
+      if (categoryFilter !== 'all' && categoryFilter !== 'none') {
+        const inSplit = tx.splits?.some((s) => s.categoryId === categoryFilter);
+        if (tx.categoryId !== categoryFilter && !inSplit) return false;
       }
       if (!q) return true;
-      const haystack = `${tx.description} ${tx.merchant} ${tx.notes ?? ''} ${
+      const haystack = `${tx.description} ${tx.merchant} ${tx.notes ?? ''} ${(tx.tags ?? []).join(' ')} ${
         accountMap.get(tx.accountId) ?? ''
       } ${categoryMap.get(tx.categoryId ?? '') ?? ''}`.toLowerCase();
       return haystack.includes(q);
@@ -101,6 +112,7 @@ export function TransactionsPage() {
     categoryFilter,
     typeFilter,
     monthFilter,
+    tagFilter,
     sort,
   ]);
 
@@ -141,7 +153,8 @@ export function TransactionsPage() {
     (accountFilter !== 'all' ? 1 : 0) +
     (categoryFilter !== 'all' ? 1 : 0) +
     (typeFilter !== 'all' ? 1 : 0) +
-    (monthFilter !== 'all' ? 1 : 0);
+    (monthFilter !== 'all' ? 1 : 0) +
+    (tagFilter !== 'all' ? 1 : 0);
 
   const clearFilters = () => {
     setQuery('');
@@ -149,6 +162,7 @@ export function TransactionsPage() {
     setCategoryFilter('all');
     setTypeFilter('all');
     setMonthFilter('all');
+    setTagFilter('all');
   };
 
   const toggleSelected = (id: string) => {
@@ -323,6 +337,20 @@ export function TransactionsPage() {
             <option value="income">Ingresos</option>
             <option value="transfer">Transferencias</option>
           </Select>
+          {allTags.length > 0 ? (
+            <Select
+              value={tagFilter}
+              onChange={(event) => setTagFilter(event.target.value)}
+              className="w-auto min-w-[116px]"
+            >
+              <option value="all">Todas las etiquetas</option>
+              {allTags.map((tag) => (
+                <option key={tag} value={tag}>
+                  #{tag}
+                </option>
+              ))}
+            </Select>
+          ) : null}
           <Select
             value={sort}
             onChange={(event) => setSort(event.target.value as SortKey)}

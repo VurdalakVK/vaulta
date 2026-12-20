@@ -91,6 +91,13 @@ export interface Category {
 
 export type TransactionType = 'expense' | 'income' | 'transfer';
 
+export interface TransactionSplit {
+  id: string;
+  categoryId: string | null;
+  amount: number;
+  note?: string;
+}
+
 export interface Transaction {
   id: string;
   accountId: string;
@@ -102,6 +109,10 @@ export interface Transaction {
   amount: number;
   type: TransactionType;
   categoryId: string | null;
+  /** Desglose opcional entre varias categorías (su suma equivale a `amount`). */
+  splits?: TransactionSplit[];
+  /** Etiquetas libres (#viaje, #trabajo, etc.). */
+  tags?: string[];
   notes?: string;
   /** Destination account for transfers. */
   transferAccountId?: string;
@@ -151,12 +162,16 @@ export interface Rule {
 
 export type ThemeMode = 'dark' | 'light' | 'system';
 
+export type MsiBudgetMode = 'purchase' | 'installments';
+
 export interface Settings {
   displayName: string;
   currency: string;
   locale: string;
   theme: ThemeMode;
   privacyMode: boolean;
+  msiBudgetMode?: MsiBudgetMode;
+  lastBackupAt?: string;
 }
 
 export interface AppState {

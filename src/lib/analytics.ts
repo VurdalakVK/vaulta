@@ -1,6 +1,7 @@
-import type { Account, AppState, Category, Transaction } from './types';
+import type { Account, AppState, Category, MsiBudgetMode, Transaction } from './types';
 import { addMonths, daysInMonth, monthKeyOf, monthRange, parseDate, toISO } from './format';
 import { INTEREST_CATEGORY, INTEREST_CATEGORY_ID, getInterestLedger, interestForMonth } from './interest';
+import { DEFAULT_CYCLE, installmentsFor } from './statement';
 import { sum } from './utils';
 
 export interface NetWorthPoint {
@@ -134,11 +135,53 @@ export interface CashflowPoint {
   savingsRate: number;
 }
 
-export function monthTransactions(state: AppState, key: string) {
+export function monthTransactions(
+  state: AppState,
+  key: string,
+  msiMode: MsiBudgetMode = state.settings.msiBudgetMode ?? 'purchase',
+): Transaction[] {
   const [from, to] = monthRange(key);
-  return state.transactions.filter(
-    (tx) => tx.date >= from && tx.date <= to && !tx.excluded,
-  );
+  if (msiMode === 'purchase') {
+    return state.transactions.filter(
+      (tx) => tx.date >= from && tx.date <= to && !tx.excluded,
+    );
+  }
+
+  const accountMap = new Map(state.accounts.map((acc) => [acc.id, acc]));
+  const out: Transaction[] = [];
+
+  for (const tx of state.transactions) {
+    if (tx.excluded) continue;
+    const isMsi = tx.type === 'expense' && tx.financing && tx.financing.months > 1;
+    if (!isMsi) {
+      if (tx.date >= from && tx.date <= to) out.push(tx);
+      continue;
+    }
+
+    const cycle = accountMap.get(tx.accountId)?.cycle ?? DEFAULT_CYCLE;
+    for (const slice of installmentsFor(tx, cycle)) {
+      if (slice.period.id !== key) continue;
+      const ratio = tx.amount > 0 ? slice.amount / tx.amount : 0;
+      out.push({
+        ...tx,
+        date: slice.date >= from && slice.date <= to ? slice.date : slice.period.cutoff,
+        amount: slice.amount,
+        splits: tx.splits?.map((split) => ({
+          ...split,
+          amount: Math.round(split.amount * ratio * 100) / 100,
+        })),
+      });
+    }
+  }
+
+  return out;
+}
+
+function txCategorySlices(tx: Transaction): Array<{ categoryId: string; amount: number }> {
+  if (tx.splits && tx.splits.length > 0) {
+    return tx.splits.map((s) => ({ categoryId: s.categoryId ?? '__none', amount: s.amount }));
+  }
+  return [{ categoryId: tx.categoryId ?? '__none', amount: tx.amount }];
 }
 
 export function cashflowFor(state: AppState, key: string) {
@@ -185,16 +228,18 @@ export function categoryTotals(
 
   const totals = new Map<string, { total: number; count: number }>();
   for (const tx of current) {
-    const id = tx.categoryId ?? '__none';
-    const entry = totals.get(id) ?? { total: 0, count: 0 };
-    entry.total += tx.amount;
-    entry.count += 1;
-    totals.set(id, entry);
+    for (const part of txCategorySlices(tx)) {
+      const entry = totals.get(part.categoryId) ?? { total: 0, count: 0 };
+      entry.total += part.amount;
+      entry.count += 1;
+      totals.set(part.categoryId, entry);
+    }
   }
   const prevTotals = new Map<string, number>();
   for (const tx of previous) {
-    const id = tx.categoryId ?? '__none';
-    prevTotals.set(id, (prevTotals.get(id) ?? 0) + tx.amount);
+    for (const part of txCategorySlices(tx)) {
+      prevTotals.set(part.categoryId, (prevTotals.get(part.categoryId) ?? 0) + part.amount);
+    }
   }
 
   // Intereses de ahorro: ingreso sin fila de movimiento propia.
@@ -262,12 +307,14 @@ export function budgetRows(state: AppState, key: string): BudgetRow[] {
 }
 
 function cumulativeSpend(state: AppState, categoryId: string, key: string, days: number) {
-  const [from, to] = monthRange(key);
-  const txs = state.transactions.filter(
-    (tx) => tx.categoryId === categoryId && tx.type === 'expense' && tx.date >= from && tx.date <= to,
-  );
+  const txs = monthTransactions(state, key).filter((tx) => tx.type === 'expense');
   const perDay = new Array(days + 1).fill(0);
-  for (const tx of txs) perDay[Number(tx.date.slice(8, 10))] += tx.amount;
+  for (const tx of txs) {
+    const dayNum = Math.min(days, Math.max(1, Number(tx.date.slice(8, 10))));
+    for (const part of txCategorySlices(tx)) {
+      if (part.categoryId === categoryId) perDay[dayNum] += part.amount;
+    }
+  }
   const out: Array<{ day: number; cumulative: number }> = [];
   let running = 0;
   for (let d = 1; d <= days; d += 1) {
@@ -315,11 +362,35 @@ export function categoryTrend(state: AppState, categoryId: string, months: numbe
   for (let i = months - 1; i >= 0; i -= 1) {
     const key = addMonths(current, -i);
     const total = monthTransactions(state, key)
-      .filter((tx) => tx.type === 'expense' && tx.categoryId === categoryId)
-      .reduce((acc, tx) => acc + tx.amount, 0);
+      .filter((tx) => tx.type === 'expense')
+      .reduce((acc, tx) => {
+        for (const part of txCategorySlices(tx)) {
+          if (part.categoryId === categoryId) acc += part.amount;
+        }
+        return acc;
+      }, 0);
     out.push({ month: key, total });
   }
   return out;
+}
+
+export function tagTotals(state: AppState, key?: string) {
+  const txs = (key ? monthTransactions(state, key) : state.transactions.filter((tx) => !tx.excluded))
+    .filter((tx) => tx.type === 'expense' && tx.tags && tx.tags.length > 0);
+  const map = new Map<string, { total: number; count: number }>();
+  for (const tx of txs) {
+    for (const rawTag of tx.tags ?? []) {
+      const tag = rawTag.trim();
+      if (!tag) continue;
+      const entry = map.get(tag) ?? { total: 0, count: 0 };
+      entry.total += tx.amount;
+      entry.count += 1;
+      map.set(tag, entry);
+    }
+  }
+  return [...map.entries()]
+    .map(([tag, data]) => ({ tag, total: Math.round(data.total * 100) / 100, count: data.count }))
+    .sort((a, b) => b.total - a.total);
 }
 
 export function uncategorizedCount(state: AppState) {

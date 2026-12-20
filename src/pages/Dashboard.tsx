@@ -13,7 +13,17 @@ import {
   averageMonthlySavings,
   resolveGoalMetrics,
 } from '@/lib/goals';
-import { addMonths, formatPercent, monthKeyOf, monthLabelWithYear } from '@/lib/format';
+import { buildMsiOverview } from '@/lib/msi';
+import { daysUntil } from '@/lib/recurring';
+import { cardSummary } from '@/lib/statement';
+import {
+  addMonths,
+  formatDate,
+  formatPercent,
+  monthKeyOf,
+  monthLabelWithYear,
+  toISO,
+} from '@/lib/format';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { MonthPicker } from '@/components/ui/MonthPicker';
 import { KpiCard } from '@/components/dashboard/KpiCard';
@@ -24,12 +34,14 @@ import { TransactionRow } from '@/components/transactions/TransactionRow';
 import { Button } from '@/components/ui/Button';
 import { Icon } from '@/components/ui/Icon';
 import { Money, useMoney } from '@/components/ui/Money';
-import { Progress } from '@/components/ui/Primitives';
+import { Badge, Progress } from '@/components/ui/Primitives';
+import { useToast } from '@/components/ui/Toast';
 import { useQuickAdd } from '@/components/layout/AppShell';
 import { cn } from '@/lib/utils';
 
 export function DashboardPage() {
-  const { state, balances, netWorth } = useStore();
+  const { state, balances, netWorth, postRecurring } = useStore();
+  const { notify } = useToast();
   const { format } = useMoney();
   const { openTransactionDialog } = useQuickAdd();
   const navigate = useNavigate();
@@ -95,6 +107,26 @@ export function DashboardPage() {
     if (hour < 20) return 'Buenas tardes';
     return 'Buenas noches';
   })();
+
+  const today = toISO(new Date());
+  const msiOverview = useMemo(() => buildMsiOverview(state, today), [state, today]);
+  const upcomingRecurring = useMemo(
+    () =>
+      state.recurring
+        .filter((item) => item.active && daysUntil(item.nextDate, today) <= 14)
+        .slice()
+        .sort((a, b) => (a.nextDate < b.nextDate ? -1 : a.nextDate > b.nextDate ? 1 : 0))
+        .slice(0, 4),
+    [state.recurring, today],
+  );
+  const cardsDue = useMemo(
+    () =>
+      state.accounts
+        .filter((acc) => !acc.archived && acc.type === 'credit_card' && !!acc.cycle)
+        .map((acc) => ({ account: acc, summary: cardSummary(state, acc, today) }))
+        .filter((entry) => entry.summary.payable > 0.005),
+    [state, today],
+  );
 
   const avgExpense = useMemo(() => averageMonthlyExpense(state), [state]);
   const avgSavings = useMemo(() => averageMonthlySavings(state), [state]);
@@ -286,6 +318,138 @@ export function DashboardPage() {
           </div>
         )}
       </section>
+
+      {upcomingRecurring.length > 0 || cardsDue.length > 0 || msiOverview.activePurchases.length > 0 ? (
+        <Panel className="overflow-hidden">
+          <PanelHeader
+            title="Próximos vencimientos y compromisos"
+            subtitle="Recurrentes próximos, cortes por pagar y cuota MSI del periodo"
+            action={
+              <Link to="/informes" className="text-[11.5px] font-medium text-accent hover:underline">
+                Ver liquidez
+              </Link>
+            }
+          />
+          <div className="grid gap-3 border-t border-line p-4 md:grid-cols-3">
+            <div className="rounded-xl border border-line bg-surface-2/50 p-3">
+              <div className="mb-2 flex items-center justify-between">
+                <span className="text-[10.5px] font-semibold tracking-[0.04em] text-fg-subtle uppercase">
+                  Recurrentes (14d)
+                </span>
+                <Link to="/recurrentes" className="text-[11px] font-medium text-accent hover:underline">
+                  Ver todos
+                </Link>
+              </div>
+              {upcomingRecurring.length === 0 ? (
+                <p className="text-[12px] text-fg-subtle">Sin cargos próximos en 14 días.</p>
+              ) : (
+                <ul className="space-y-2">
+                  {upcomingRecurring.map((item) => {
+                    const delta = daysUntil(item.nextDate, today);
+                    return (
+                      <li key={item.id} className="flex items-center justify-between gap-2 text-[12px]">
+                        <div className="min-w-0">
+                          <p className="truncate font-medium text-fg">{item.name}</p>
+                          <p className="text-[10.5px] text-fg-subtle">
+                            {delta < 0 ? (
+                              <span className="text-warning">Vencido ({Math.abs(delta)}d)</span>
+                            ) : delta === 0 ? (
+                              <span className="text-accent">Hoy</span>
+                            ) : (
+                              formatDate(item.nextDate, 'short')
+                            )}
+                          </p>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <span className="font-medium text-fg tabular">
+                            <Money value={item.amount} decimals />
+                          </span>
+                          {delta <= 0 ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                postRecurring(item.id);
+                                notify(`"${item.name}" registrado`);
+                              }}
+                              className="rounded bg-accent px-1.5 py-0.5 text-[10px] font-medium text-accent-fg hover:bg-accent-hover"
+                            >
+                              Registrar
+                            </button>
+                          ) : null}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+
+            <div className="rounded-xl border border-line bg-surface-2/50 p-3">
+              <div className="mb-2 flex items-center justify-between">
+                <span className="text-[10.5px] font-semibold tracking-[0.04em] text-fg-subtle uppercase">
+                  Tarjetas por pagar
+                </span>
+                <Link to="/cuentas" className="text-[11px] font-medium text-accent hover:underline">
+                  Cuentas
+                </Link>
+              </div>
+              {cardsDue.length === 0 ? (
+                <p className="text-[12px] text-fg-subtle">Sin cortes pendientes de liquidar.</p>
+              ) : (
+                <ul className="space-y-2">
+                  {cardsDue.map(({ account, summary }) => (
+                    <li key={account.id} className="flex items-center justify-between gap-2 text-[12px]">
+                      <div className="min-w-0">
+                        <p className="truncate font-medium text-fg">{account.name}</p>
+                        <p className="text-[10.5px] text-fg-subtle">
+                          {summary.dueDate ? `Vence ${formatDate(summary.dueDate, 'medium')}` : 'Pendiente'}
+                        </p>
+                      </div>
+                      <Badge tone="warning">
+                        <Money value={summary.payable} decimals />
+                      </Badge>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            <div className="rounded-xl border border-line bg-surface-2/50 p-3">
+              <div className="mb-2 flex items-center justify-between">
+                <span className="text-[10.5px] font-semibold tracking-[0.04em] text-fg-subtle uppercase">
+                  Compras a MSI
+                </span>
+                <Link to="/msi" className="text-[11px] font-medium text-accent hover:underline">
+                  Detalle
+                </Link>
+              </div>
+              {msiOverview.activePurchases.length === 0 ? (
+                <p className="text-[12px] text-fg-subtle">Sin compras activas a meses.</p>
+              ) : (
+                <div className="space-y-1.5">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="text-[11.5px] text-fg-subtle">Cuota actual</span>
+                    <span className="text-[15px] font-semibold text-accent tabular">
+                      <Money value={msiOverview.currentMonthlyTotal} decimals />
+                    </span>
+                  </div>
+                  <div className="flex items-baseline justify-between gap-2 text-[11.5px]">
+                    <span className="text-fg-subtle">Deuda pendiente</span>
+                    <span className="font-medium text-fg tabular">
+                      <Money value={msiOverview.totalRemaining} />
+                    </span>
+                  </div>
+                  <p className="text-[10.5px] text-fg-subtle">
+                    {msiOverview.activePurchases.length}{' '}
+                    {msiOverview.activePurchases.length === 1 ? 'compra activa' : 'compras activas'} · próx. mes{' '}
+                    <Money value={msiOverview.nextMonthTotal} decimals />
+                  </p>
+                </div>
+              )}
+            </div>
+          </div>
+        </Panel>
+      ) : null}
 
       <div className="grid gap-4 xl:grid-cols-3">
         <Panel className="overflow-hidden xl:col-span-2">

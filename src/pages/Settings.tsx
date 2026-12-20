@@ -1,7 +1,13 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useStore } from '@/lib/store';
 import type { ThemeMode } from '@/lib/types';
-import { CURRENCIES, formatMoney } from '@/lib/format';
+import { CURRENCIES, formatDate, formatMoney } from '@/lib/format';
+import {
+  daysSinceBackup,
+  decryptBackup,
+  encryptBackup,
+  isEncryptedBackup,
+} from '@/lib/cryptoBackup';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Panel, PanelHeader, Divider } from '@/components/ui/Panel';
 import { Button } from '@/components/ui/Button';
@@ -25,10 +31,29 @@ export function SettingsPage() {
   const fileRef = useRef<HTMLInputElement>(null);
   const [confirmReset, setConfirmReset] = useState(false);
   const [confirmWipe, setConfirmWipe] = useState(false);
+  const [encryptOpen, setEncryptOpen] = useState(false);
+  const [encryptPass, setEncryptPass] = useState('');
+  const [encryptConfirm, setEncryptConfirm] = useState('');
+  const [encryptError, setEncryptError] = useState('');
+  const [pendingEncrypted, setPendingEncrypted] = useState<string | null>(null);
+  const [decryptPass, setDecryptPass] = useState('');
+  const [decryptError, setDecryptError] = useState('');
+  const [swReady, setSwReady] = useState(false);
   const [name, setName] = useState(state.settings.displayName);
 
   const { settings } = state;
   const symbol = CURRENCIES.find((currency) => currency.code === settings.currency)?.locale ?? 'es-ES';
+  const backupDays = daysSinceBackup(settings.lastBackupAt);
+  const needsBackupReminder =
+    state.transactions.length > 0 && (backupDays === null || backupDays >= 30);
+
+  useEffect(() => {
+    if (!('serviceWorker' in navigator)) return;
+    navigator.serviceWorker
+      .getRegistration()
+      .then((reg) => setSwReady(!!reg?.active || !!reg?.waiting || !!reg?.installing))
+      .catch(() => setSwReady(false));
+  }, []);
 
   const doExport = () => {
     downloadFile(
@@ -36,13 +61,64 @@ export function SettingsPage() {
       exportJSON(),
       'application/json',
     );
+    updateSettings({ lastBackupAt: new Date().toISOString() });
     notify('Copia de seguridad descargada');
+  };
+
+  const doEncryptedExport = async () => {
+    if (encryptPass.length < 4) {
+      setEncryptError('Usa una contraseña de al menos 4 caracteres.');
+      return;
+    }
+    if (encryptPass !== encryptConfirm) {
+      setEncryptError('Las contraseñas no coinciden.');
+      return;
+    }
+    try {
+      const encrypted = await encryptBackup(exportJSON(), encryptPass);
+      downloadFile(
+        `vaulta-datos-${new Date().toISOString().slice(0, 10)}.vaulta.json`,
+        encrypted,
+        'application/json',
+      );
+      updateSettings({ lastBackupAt: new Date().toISOString() });
+      setEncryptOpen(false);
+      setEncryptPass('');
+      setEncryptConfirm('');
+      setEncryptError('');
+      notify('Copia cifrada descargada');
+    } catch {
+      setEncryptError('No se pudo cifrar la copia en este navegador.');
+    }
   };
 
   const doImport = async (file: File) => {
     const text = await file.text();
+    if (isEncryptedBackup(text)) {
+      setPendingEncrypted(text);
+      setDecryptPass('');
+      setDecryptError('');
+      return;
+    }
     if (importJSON(text)) notify('Datos importados correctamente');
     else notify('El archivo no tiene un formato válido', 'error');
+  };
+
+  const doDecryptImport = async () => {
+    if (!pendingEncrypted) return;
+    try {
+      const plain = await decryptBackup(pendingEncrypted, decryptPass);
+      if (importJSON(plain)) {
+        setPendingEncrypted(null);
+        setDecryptPass('');
+        setDecryptError('');
+        notify('Copia cifrada importada correctamente');
+      } else {
+        setDecryptError('El contenido descifrado no tiene un formato válido.');
+      }
+    } catch {
+      setDecryptError('Contraseña incorrecta o archivo dañado.');
+    }
   };
 
   return (
@@ -156,19 +232,62 @@ export function SettingsPage() {
       <Panel className="overflow-hidden">
         <PanelHeader
           title="Tus datos"
-          subtitle="Todo está en este navegador. Haz copias cuando quieras."
+          subtitle={
+            settings.lastBackupAt
+              ? `Última copia: ${formatDate(settings.lastBackupAt.slice(0, 10), 'medium')}`
+              : 'Todo está en este navegador. Haz copias cuando quieras.'
+          }
         />
-        <div className="grid gap-3 px-5 pb-5 sm:grid-cols-2 lg:grid-cols-4">
+        {needsBackupReminder ? (
+          <div className="mx-5 mb-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-warning/30 bg-warning-soft/50 px-3.5 py-2.5 text-[12px]">
+            <span className="flex items-center gap-2 text-fg">
+              <Icon name="AlertTriangle" className="size-4 shrink-0 text-warning" />
+              {backupDays === null
+                ? 'Aún no has descargado ninguna copia de seguridad.'
+                : `Llevas ${backupDays} días sin exportar una copia de seguridad.`}
+            </span>
+            <div className="flex items-center gap-1.5">
+              <Button variant="secondary" size="sm" onClick={doExport}>
+                Exportar JSON
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => {
+                  setEncryptPass('');
+                  setEncryptConfirm('');
+                  setEncryptError('');
+                  setEncryptOpen(true);
+                }}
+              >
+                <Icon name="Lock" className="size-3.5" />
+                Exportar cifrado
+              </Button>
+            </div>
+          </div>
+        ) : null}
+        <div className="grid gap-3 px-5 pb-5 sm:grid-cols-2 lg:grid-cols-5">
           <DataAction
             icon="Download"
-            title="Exportar"
-            description="Descarga un JSON con cuentas, movimientos y ajustes."
+            title="Exportar JSON"
+            description="Descarga un respaldo en texto plano."
             onClick={doExport}
+          />
+          <DataAction
+            icon="Lock"
+            title="Exportar cifrado"
+            description="Protege tu copia con contraseña (AES-GCM)."
+            onClick={() => {
+              setEncryptPass('');
+              setEncryptConfirm('');
+              setEncryptError('');
+              setEncryptOpen(true);
+            }}
           />
           <DataAction
             icon="Upload"
             title="Importar"
-            description="Restaura una copia de seguridad anterior."
+            description="Restaura copias JSON normales o cifradas."
             onClick={() => fileRef.current?.click()}
           />
           <DataAction
@@ -238,6 +357,12 @@ export function SettingsPage() {
               Si borras los datos del sitio, se pierden: exporta una copia de vez en cuando.
             </p>
             <p className="flex items-center gap-1.5 text-[11.5px] text-fg-subtle">
+              <Icon name="ShieldCheck" className={cn('size-3.5', swReady && 'text-positive')} />
+              {swReady
+                ? 'Modo sin conexión activo (Service Worker listo).'
+                : 'Modo sin conexión disponible al instalar desde producción (GitHub Pages / preview).'}
+            </p>
+            <p className="flex items-center gap-1.5 text-[11.5px] text-fg-subtle">
               <Icon name="Info" className="size-3.5" />
               Inspirado en la experiencia de Whisper Money.
             </p>
@@ -305,6 +430,90 @@ export function SettingsPage() {
           Se conservan las categorías para que puedas empezar a registrar movimientos de inmediato.
           Esta acción no se puede deshacer.
         </p>
+      </Modal>
+
+      <Modal
+        open={encryptOpen}
+        onClose={() => setEncryptOpen(false)}
+        title="Exportar copia cifrada"
+        description="Cifra tus datos localmente con AES-256-GCM antes de descargar el archivo."
+        size="sm"
+        footer={
+          <>
+            <Button variant="ghost" size="md" onClick={() => setEncryptOpen(false)}>
+              Cancelar
+            </Button>
+            <Button variant="primary" size="md" onClick={() => void doEncryptedExport()}>
+              Descargar cifrado
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          <Field label="Contraseña" htmlFor="enc-pass">
+            <Input
+              id="enc-pass"
+              type="password"
+              value={encryptPass}
+              onChange={(e) => setEncryptPass(e.target.value)}
+              placeholder="Mínimo 4 caracteres"
+              autoFocus
+            />
+          </Field>
+          <Field label="Confirmar contraseña" htmlFor="enc-confirm">
+            <Input
+              id="enc-confirm"
+              type="password"
+              value={encryptConfirm}
+              onChange={(e) => setEncryptConfirm(e.target.value)}
+              placeholder="Repite la contraseña"
+            />
+          </Field>
+          {encryptError ? (
+            <p className="rounded-lg border border-negative/25 bg-negative-soft px-3 py-2 text-[12px] text-negative">
+              {encryptError}
+            </p>
+          ) : null}
+        </div>
+      </Modal>
+
+      <Modal
+        open={!!pendingEncrypted}
+        onClose={() => setPendingEncrypted(null)}
+        title="Importar copia cifrada"
+        description="Introduce la contraseña con la que se protegió este archivo."
+        size="sm"
+        footer={
+          <>
+            <Button variant="ghost" size="md" onClick={() => setPendingEncrypted(null)}>
+              Cancelar
+            </Button>
+            <Button variant="primary" size="md" onClick={() => void doDecryptImport()}>
+              Descifrar e importar
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          <Field label="Contraseña" htmlFor="dec-pass">
+            <Input
+              id="dec-pass"
+              type="password"
+              value={decryptPass}
+              onChange={(e) => setDecryptPass(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') void doDecryptImport();
+              }}
+              placeholder="Tu contraseña"
+              autoFocus
+            />
+          </Field>
+          {decryptError ? (
+            <p className="rounded-lg border border-negative/25 bg-negative-soft px-3 py-2 text-[12px] text-negative">
+              {decryptError}
+            </p>
+          ) : null}
+        </div>
       </Modal>
     </div>
   );

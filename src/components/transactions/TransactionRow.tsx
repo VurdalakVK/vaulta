@@ -111,6 +111,10 @@ export function TransactionRow({
             <span className="shrink-0 truncate">
               {targetAccount ? `Transferencia a ${targetAccount.name}` : 'Transferencia'}
             </span>
+          ) : tx.splits && tx.splits.length > 0 ? (
+            <span className="shrink-0">
+              Dividido ({tx.splits.length} categorías)
+            </span>
           ) : (
             <span className="shrink-0">
               {category ? (
@@ -133,6 +137,14 @@ export function TransactionRow({
               {tx.financing.months}× sin intereses
             </span>
           ) : null}
+          {tx.tags?.map((tag) => (
+            <span
+              key={tag}
+              className="shrink-0 rounded border border-line bg-surface-2 px-1 text-[9.5px] text-fg-muted"
+            >
+              #{tag}
+            </span>
+          ))}
         </p>
       </div>
 
