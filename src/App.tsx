@@ -7,6 +7,7 @@ import { TransactionsPage } from '@/pages/Transactions';
 import { BudgetsPage } from '@/pages/Budgets';
 import { ReportsPage } from '@/pages/Reports';
 import { AccountsPage } from '@/pages/Accounts';
+import { CardsPage } from '@/pages/Cards';
 import { MsiPage } from '@/pages/Msi';
 import { RecurringPage } from '@/pages/Recurring';
 import { GoalsPage } from '@/pages/Goals';
@@ -26,6 +27,7 @@ export function App() {
             <Route path="presupuestos" element={<BudgetsPage />} />
             <Route path="informes" element={<ReportsPage />} />
             <Route path="cuentas" element={<AccountsPage />} />
+            <Route path="tarjetas" element={<CardsPage />} />
             <Route path="msi" element={<MsiPage />} />
             <Route path="objetivos" element={<GoalsPage />} />
             <Route path="recurrentes" element={<RecurringPage />} />

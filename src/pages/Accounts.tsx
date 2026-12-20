@@ -44,6 +44,8 @@ type FormState = {
   interestStartDate: string;
   cutoffDay: string;
   dueDay: string;
+  cardAnnualRate: string;
+  cardMinPaymentPct: string;
 };
 
 const emptyForm = (currency: string): FormState => ({
@@ -63,6 +65,8 @@ const emptyForm = (currency: string): FormState => ({
   interestStartDate: toISO(new Date()),
   cutoffDay: String(DEFAULT_CYCLE.cutoffDay),
   dueDay: String(DEFAULT_CYCLE.dueDay),
+  cardAnnualRate: '',
+  cardMinPaymentPct: '',
 });
 
 export function AccountsPage() {
@@ -118,6 +122,8 @@ export function AccountsPage() {
       interestStartDate: account.interest?.startDate ?? toISO(new Date()),
       cutoffDay: String(account.cycle?.cutoffDay ?? DEFAULT_CYCLE.cutoffDay),
       dueDay: String(account.cycle?.dueDay ?? DEFAULT_CYCLE.dueDay),
+      cardAnnualRate: account.cardTerms?.annualRate ? String(account.cardTerms.annualRate) : '',
+      cardMinPaymentPct: account.cardTerms?.minPaymentPct ? String(account.cardTerms.minPaymentPct) : '',
     });
     setError('');
     setDialogOpen(true);
@@ -181,6 +187,15 @@ export function AccountsPage() {
       return;
     }
     const cycle = isCard ? { cutoffDay, dueDay } : null;
+    const cardRate = Number(form.cardAnnualRate.replace(',', '.'));
+    const cardMinPct = Number(form.cardMinPaymentPct.replace(',', '.'));
+    const cardTerms =
+      isCard && ((Number.isFinite(cardRate) && cardRate > 0) || (Number.isFinite(cardMinPct) && cardMinPct > 0))
+        ? {
+            annualRate: Number.isFinite(cardRate) && cardRate > 0 ? cardRate : undefined,
+            minPaymentPct: Number.isFinite(cardMinPct) && cardMinPct > 0 ? cardMinPct : undefined,
+          }
+        : null;
 
     if (editing) {
       const current = balances[editing.id] ?? 0;
@@ -201,6 +216,7 @@ export function AccountsPage() {
         archived: form.archived,
         interest,
         cycle,
+        cardTerms,
         initialBalance: solveInitialBalance(desired, draft),
       });
       notify('Cuenta actualizada');
@@ -219,6 +235,7 @@ export function AccountsPage() {
         createdAt: new Date().toISOString(),
         interest,
         cycle,
+        cardTerms,
       };
       addAccount({
         name: draft.name,
@@ -231,6 +248,7 @@ export function AccountsPage() {
         archived: draft.archived,
         interest: draft.interest,
         cycle: draft.cycle,
+        cardTerms: draft.cardTerms,
         initialBalance: solveInitialBalance(desired, draft),
       });
       notify('Cuenta creada');
@@ -467,6 +485,24 @@ export function AccountsPage() {
                     onChange={(event) => set('dueDay', event.target.value)}
                     inputMode="numeric"
                     placeholder="10"
+                  />
+                </Field>
+                <Field label="Tasa anual (%)" htmlFor="account-card-rate" hint="Opcional · para simular intereses.">
+                  <Input
+                    id="account-card-rate"
+                    value={form.cardAnnualRate}
+                    onChange={(event) => set('cardAnnualRate', event.target.value)}
+                    inputMode="decimal"
+                    placeholder="36"
+                  />
+                </Field>
+                <Field label="Pago mínimo (%)" htmlFor="account-card-min" hint="Opcional · ej. 5 %.">
+                  <Input
+                    id="account-card-min"
+                    value={form.cardMinPaymentPct}
+                    onChange={(event) => set('cardMinPaymentPct', event.target.value)}
+                    inputMode="decimal"
+                    placeholder="5"
                   />
                 </Field>
               </>

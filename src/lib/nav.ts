@@ -49,9 +49,17 @@ export const NAV_ITEMS: NavItem[] = [
     group: 'Patrimonio',
   },
   {
+    to: '/tarjetas',
+    label: 'Tarjetas',
+    icon: 'CreditCard',
+    title: 'Tarjetas de crédito',
+    subtitle: 'Cortes, línea disponible y estados de cuenta',
+    group: 'Patrimonio',
+  },
+  {
     to: '/msi',
     label: 'Compras MSI',
-    icon: 'CreditCard',
+    icon: 'Layers',
     title: 'Compras a MSI',
     subtitle: 'Cuotas activas, calendario y saldo pendiente',
     group: 'Patrimonio',

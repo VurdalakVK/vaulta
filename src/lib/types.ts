@@ -24,6 +24,18 @@ export interface Account {
   interest?: InterestRule | null;
   /** Ciclo de facturación de una tarjeta de crédito. */
   cycle?: CardCycle | null;
+  /** Condiciones opcionales de tasa y pago mínimo de una tarjeta. */
+  cardTerms?: CardTerms | null;
+}
+
+/** Condiciones de financiación rotativa de una tarjeta de crédito. */
+export interface CardTerms {
+  /** Tasa de interés anual (TIN/CAT) en porcentaje, ej. 36 = 36 %. */
+  annualRate?: number;
+  /** Porcentaje de pago mínimo sobre saldo al corte, ej. 5 = 5 %. */
+  minPaymentPct?: number;
+  /** Pago mínimo mínimo en moneda. */
+  minPaymentFloor?: number;
 }
 
 /** Días del mes en que cierra el periodo y en que vence el pago. */
