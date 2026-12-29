@@ -116,7 +116,6 @@ function resolveSliceStatus(
   if (settledManually) return 'paid';
   if (statement) {
     if (statement.status === 'closed') return statement.settled ? 'paid' : 'billed';
-    if (statement.charges > 0 && statement.settled) return 'paid';
     if (statement.status === 'open') return 'open';
     return 'future';
   }
@@ -135,7 +134,13 @@ export function buildMsiOverview(state: AppState, today = toISO(new Date())): Ms
     if (cached) return cached;
     const account = accountMap.get(accountId);
     const cycle = account?.cycle ?? DEFAULT_CYCLE;
-    const list = buildStatements(state.transactions, accountId, cycle, today);
+    const list = buildStatements(
+      state.transactions,
+      accountId,
+      cycle,
+      today,
+      account?.initialBalance ?? 0,
+    );
     const map = new Map(list.map((statement) => [statement.period.id, statement]));
     statementsByAccount.set(accountId, map);
     return map;

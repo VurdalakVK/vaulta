@@ -224,6 +224,7 @@ export function buildStatements(
   accountId: string,
   cycle: CardCycle,
   today = toISO(new Date()),
+  initialBalance = 0,
 ): Statement[] {
   const events = eventsFor(
     transactions.filter((tx) => tx.date <= today),
@@ -251,6 +252,7 @@ export function buildStatements(
 
   const pending = new Map<string, number>();
   const allocated = new Map<string, number>();
+  let openingDebt = initialBalance < 0 ? Math.abs(initialBalance) : 0;
   let credit = 0;
 
   const ordered = [...events].sort((a, b) => {
@@ -275,6 +277,11 @@ export function buildStatements(
     }
 
     let amount = event.amount;
+    if (openingDebt > 0) {
+      const used = Math.min(openingDebt, amount);
+      openingDebt -= used;
+      amount -= used;
+    }
     for (const id of sortedIds) {
       if (amount <= 0) break;
       const current = pending.get(id) ?? 0;
@@ -342,7 +349,13 @@ export function cardSummary(state: AppState, account: Account, today = toISO(new
   const key = `${account.id}:${today}`;
   if (cacheForState?.has(key)) return cacheForState.get(key)!;
 
-  const statements = buildStatements(state.transactions, account.id, cycle, today);
+  const statements = buildStatements(
+    state.transactions,
+    account.id,
+    cycle,
+    today,
+    account.initialBalance,
+  );
   const closed = statements.filter((statement) => statement.status === 'closed');
   const lastClosed = closed.length > 0 ? closed[closed.length - 1] : null;
   const openStatement = statements.find((statement) => statement.status === 'open') ?? null;
